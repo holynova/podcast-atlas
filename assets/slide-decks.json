@@ -40095,6 +40095,103 @@
           "height": 1536
         }
       ]
+    },
+    "65ddd74ab6c9256aee57b100": {
+      "key": "86e782909ec0a07c",
+      "pages": 15,
+      "input_pdf_sha256": "3838f9e7e5b6f8f7f68919f85d3101c528646b6da7080636d429c2ce4ab864ac",
+      "images": [
+        {
+          "sha256": "a906422b335d998b6b8b86cc19a0a26fbc2bb5a125387e85ca8cd1cb06739a31",
+          "size": 525298,
+          "width": 2752,
+          "height": 1536
+        },
+        {
+          "sha256": "e6df892af65b88ab718de011b5c1be517f4a2bb618e8344fe4a4fa452eca5049",
+          "size": 549566,
+          "width": 2752,
+          "height": 1536
+        },
+        {
+          "sha256": "d3695375bdc64cce4af0f42261787455b215b4f6d2e2d2d7bc17721ffbf0e5b0",
+          "size": 560084,
+          "width": 2752,
+          "height": 1536
+        },
+        {
+          "sha256": "524ca0cb3b488cccd6736d4c3886fd128520bf1425a7e7f3fdef0118c389b37a",
+          "size": 345658,
+          "width": 2752,
+          "height": 1536
+        },
+        {
+          "sha256": "d81e8310fad07dfd54e4a7b49d299888359837891e9aa2f2c047f6a1429374c6",
+          "size": 484906,
+          "width": 2752,
+          "height": 1536
+        },
+        {
+          "sha256": "a2e074e1993a6242546ebb4c33047837d85c5d8bf584687f2cd1a2265d17f9ac",
+          "size": 380552,
+          "width": 2752,
+          "height": 1536
+        },
+        {
+          "sha256": "e4cdf20e9174a6524865a8fb0ee10ff24cbdc0ea7a2eabf7f74a079cdda59574",
+          "size": 402480,
+          "width": 2752,
+          "height": 1536
+        },
+        {
+          "sha256": "b4fb619b82b5ef615580492ec852790f76c5a1aacbc1295429f32041afb7663f",
+          "size": 347630,
+          "width": 2752,
+          "height": 1536
+        },
+        {
+          "sha256": "593174732e76602ad6a54b9d44394989f20d69e9c2e18b93aed8e4df5c26a1e3",
+          "size": 415688,
+          "width": 2752,
+          "height": 1536
+        },
+        {
+          "sha256": "1d16628fb23a92d77159c0715b0182fb310fd5359e14ab6ea8128052d0fcf99e",
+          "size": 405444,
+          "width": 2752,
+          "height": 1536
+        },
+        {
+          "sha256": "8d189e861a5dc683313e47e0a2a5265d47abe48e52bef684d4a018840b924f37",
+          "size": 514754,
+          "width": 2752,
+          "height": 1536
+        },
+        {
+          "sha256": "2b820129627dbfa9b6e9b4d82b0d055b9f9d6a07b715c7191886a498424e515d",
+          "size": 628562,
+          "width": 2752,
+          "height": 1536
+        },
+        {
+          "sha256": "024ba5619ecf1d741469334425c06cc4e0a0ab1818cab9dd38643defeeb9a854",
+          "size": 357546,
+          "width": 2752,
+          "height": 1536
+        },
+        {
+          "sha256": "be0d3401ccce8fbf165b34ced28fadfa1cfd80ba57c3d943b51af0adbc5bf6b7",
+          "size": 354508,
+          "width": 2752,
+          "height": 1536
+        },
+        {
+          "sha256": "d619271ee6b864983565ce83368180a22b30953913ff6fca335791bd95b14539",
+          "size": 365996,
+          "width": 2752,
+          "height": 1536
+        }
+      ]
     }
   }
 }
