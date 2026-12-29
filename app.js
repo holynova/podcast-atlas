@@ -361,12 +361,21 @@ const slideTitle = slideViewer?.querySelector('#slide-title');
 const slidePageNum = slideViewer?.querySelector('#slide-page-num');
 const slidePageCount = slideViewer?.querySelector('#slide-page-count');
 const slideFsBtn = slideViewer?.querySelector('#slide-fs-btn');
+const slideZoomReset = slideViewer?.querySelector('#slide-zoom-reset');
 const slideCloseBtn = slideViewer?.querySelector('[data-close-slides]');
 const slideImg = slideViewer?.querySelector('#slide-img');
 const slideLoading = slideViewer?.querySelector('#slide-loading');
 const slidePrevBtn = slideViewer?.querySelector('#slide-prev');
 const slideNextBtn = slideViewer?.querySelector('#slide-next');
 const slideCanvasBox = slideViewer?.querySelector('#slide-canvas-box');
+const slideTopBar = slideViewer?.querySelector('.slide-viewer-top');
+const slideBottomBar = slideViewer?.querySelector('#slide-bottom');
+const slideRotateHint = slideViewer?.querySelector('#slide-rotate-hint');
+const slideLandscapeBtn = slideViewer?.querySelector('#slide-landscape-btn');
+const slideHintDismiss = slideViewer?.querySelector('#slide-hint-dismiss');
+const slideProgress = slideViewer?.querySelector('#slide-progress');
+const slideProgressFill = slideViewer?.querySelector('#slide-progress-fill');
+const slideMiniFill = slideViewer?.querySelector('#slide-mini-fill');
 const slideEndCard = slideViewer?.querySelector('#slide-end-card');
 const slideEndTitle = slideViewer?.querySelector('#slide-end-current-title');
 const slideJumpNext = slideViewer?.querySelector('#slide-jump-next');
@@ -381,6 +390,13 @@ let slideRenderToken = 0;
 let currentSlidePage = 1;
 let totalSlidePages = 0;
 let catalogData = null;
+let slideHintDismissed = false;
+let hudHideTimer = null;
+let isScrubbingProgress = false;
+let slideZoom = 1;
+let slidePanX = 0;
+let slidePanY = 0;
+let lastTouchGestureAt = 0;
 let currentSlideMeta = {
   id: '',
   url: '',
@@ -396,6 +412,160 @@ let currentSlideMeta = {
   nextCount: '',
   nextTitle: ''
 };
+
+function isMobileViewport() {
+  return Math.min(window.innerWidth, window.innerHeight) <= 768 ||
+    (window.matchMedia('(pointer: coarse)').matches && window.innerWidth <= 1024);
+}
+
+function isPortraitViewport() {
+  return window.innerHeight > window.innerWidth;
+}
+
+function isNativeSlideFs() {
+  return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+}
+
+function isLandscapeRotated() {
+  return Boolean(slideViewer?.classList.contains('is-landscape-rotated'));
+}
+
+function isSlideFs() {
+  return Boolean(
+    isNativeSlideFs() ||
+    slideViewer?.classList.contains('is-fullscreen') ||
+    isLandscapeRotated()
+  );
+}
+
+function isImmersiveSlide() {
+  return Boolean(slideViewer?.classList.contains('is-immersive'));
+}
+
+function getLocalAxisRatio(clientX, clientY, rect, rotated) {
+  if (!rect || !rect.width || !rect.height) return 0.5;
+  const raw = rotated
+    ? (clientY - rect.top) / rect.height
+    : (clientX - rect.left) / rect.width;
+  return Math.max(0, Math.min(1, raw));
+}
+
+function clearHudTimer() {
+  if (hudHideTimer) {
+    clearTimeout(hudHideTimer);
+    hudHideTimer = null;
+  }
+}
+
+function setHudHidden(hidden) {
+  slideViewer?.classList.toggle('is-hud-hidden', Boolean(hidden));
+}
+
+function scheduleHudHide() {
+  clearHudTimer();
+  if (!slideViewer?.open || !isImmersiveSlide() || isScrubbingProgress) return;
+  if (slideEndCard && !slideEndCard.hidden) return;
+  hudHideTimer = setTimeout(() => setHudHidden(true), 2600);
+}
+
+function revealHud(autoHide = true) {
+  setHudHidden(false);
+  if (autoHide) scheduleHudHide();
+  else clearHudTimer();
+}
+
+function toggleHud() {
+  if (!isImmersiveSlide()) return;
+  if (slideViewer.classList.contains('is-hud-hidden')) {
+    revealHud(true);
+  } else {
+    clearHudTimer();
+    setHudHidden(true);
+  }
+}
+
+function applySlideTransform() {
+  if (!slideImg) return;
+  slideZoom = Math.max(1, Math.min(3, slideZoom));
+  if (slideZoom <= 1.02) {
+    slideZoom = 1;
+    slidePanX = 0;
+    slidePanY = 0;
+    slideImg.style.transform = '';
+    if (slideZoomReset) slideZoomReset.hidden = true;
+    return;
+  }
+  const rect = slideCanvasBox?.getBoundingClientRect();
+  const rotated = isLandscapeRotated();
+  const boxW = rect ? (rotated ? rect.height : rect.width) : window.innerWidth;
+  const boxH = rect ? (rotated ? rect.width : rect.height) : window.innerHeight;
+  const maxX = Math.max(0, (boxW * (slideZoom - 1)) / 2);
+  const maxY = Math.max(0, (boxH * (slideZoom - 1)) / 2);
+  slidePanX = Math.max(-maxX, Math.min(maxX, slidePanX));
+  slidePanY = Math.max(-maxY, Math.min(maxY, slidePanY));
+  slideImg.style.transform = `translate3d(${slidePanX.toFixed(1)}px,${slidePanY.toFixed(1)}px,0) scale(${slideZoom.toFixed(3)})`;
+  if (slideZoomReset) {
+    slideZoomReset.textContent = `${slideZoom.toFixed(1)}× 还原`;
+    slideZoomReset.hidden = false;
+  }
+}
+
+function resetSlideZoom() {
+  slideZoom = 1;
+  slidePanX = 0;
+  slidePanY = 0;
+  applySlideTransform();
+}
+
+function updateSlideProgress(idx, total) {
+  const safeTotal = Math.max(1, total || 1);
+  const safeIdx = Math.max(1, Math.min(idx || 1, safeTotal));
+  const pct = (safeIdx / safeTotal) * 100;
+  if (slideProgressFill) slideProgressFill.style.width = `${pct}%`;
+  if (slideMiniFill) slideMiniFill.style.width = `${pct}%`;
+  if (slideProgress) {
+    slideProgress.setAttribute('aria-valuemax', String(safeTotal));
+    slideProgress.setAttribute('aria-valuenow', String(safeIdx));
+  }
+}
+
+function syncSlideMode() {
+  if (!slideViewer) return;
+  const mobile = isMobileViewport();
+  const portrait = isPortraitViewport();
+  if (isLandscapeRotated() && !portrait) {
+    slideViewer.classList.remove('is-landscape-rotated');
+  }
+  const naturalMobileLandscape = mobile && !portrait && window.innerHeight <= 560;
+  const shouldImmersive = isSlideFs() || naturalMobileLandscape;
+  const wasImmersive = isImmersiveSlide();
+  slideViewer.classList.toggle('is-immersive', shouldImmersive);
+  if (shouldImmersive) {
+    if (!wasImmersive) revealHud(true);
+  } else {
+    clearHudTimer();
+    setHudHidden(false);
+  }
+  const endVisible = Boolean(slideEndCard && !slideEndCard.hidden);
+  if (slideRotateHint) {
+    slideRotateHint.hidden = !(mobile && portrait && !isSlideFs() && !slideHintDismissed && !endVisible);
+  }
+  if (slideFsBtn) {
+    if (isLandscapeRotated()) {
+      slideFsBtn.textContent = '退出横屏';
+      slideFsBtn.setAttribute('aria-label', '退出横屏全屏');
+    } else if (isSlideFs()) {
+      slideFsBtn.textContent = '退出全屏';
+      slideFsBtn.setAttribute('aria-label', '退出全屏');
+    } else if (mobile && portrait) {
+      slideFsBtn.textContent = '横屏全屏';
+      slideFsBtn.setAttribute('aria-label', '进入横屏全屏模式');
+    } else {
+      slideFsBtn.textContent = '⛶ 全屏';
+      slideFsBtn.setAttribute('aria-label', '全屏模式');
+    }
+  }
+}
 
 function slidesListFromMeta(meta) {
   if (Array.isArray(meta.slidePages) && meta.slidePages.length) return meta.slidePages;
@@ -459,10 +629,13 @@ function showEndCard() {
     if (slideJumpPrev) slideJumpPrev.hidden = true;
   }
   slideEndCard.hidden = false;
+  revealHud(false);
+  syncSlideMode();
 }
 
 function hideEndCard() {
   if (slideEndCard) slideEndCard.hidden = true;
+  syncSlideMode();
 }
 
 function jumpDeck(direction) {
@@ -542,7 +715,8 @@ function preloadSlideImg(pageNum) {
 async function openSlideViewer(deckId, title, meta = {}) {
   if (!slideViewer) return;
   slideRenderToken++;
-  slideViewer.showModal();
+  if (!slideViewer.open) slideViewer.showModal();
+  resetSlideZoom();
   if (slideTitle) slideTitle.textContent = title || '漫画幻灯片';
   if (slideLoading) {
     slideLoading.hidden = false;
@@ -551,6 +725,7 @@ async function openSlideViewer(deckId, title, meta = {}) {
   if (slidePageNum) slidePageNum.textContent = '1';
   if (slidePageCount) slidePageCount.textContent = '-';
   hideEndCard();
+  updateSlideProgress(1, 1);
 
   currentSlidePages = slidesListFromMeta(meta);
   currentSlideMeta = {
@@ -569,6 +744,8 @@ async function openSlideViewer(deckId, title, meta = {}) {
     nextTitle: meta.nextTitle || ''
   };
 
+  syncSlideMode();
+
   if (!currentSlidePages || !slideImg) {
     slideLoading.replaceChildren(element('span', '这套幻灯片尚未就绪，请稍后重试。'));
     if (slidePrevBtn) slidePrevBtn.disabled = true;
@@ -580,6 +757,7 @@ async function openSlideViewer(deckId, title, meta = {}) {
   totalSlidePages = currentSlidePages.length;
   if (slidePageCount) slidePageCount.textContent = String(totalSlidePages);
   currentSlidePage = 1;
+  updateSlideProgress(1, totalSlidePages);
   await renderSlidePage(1);
 }
 
@@ -601,22 +779,29 @@ async function renderSlidePage(num) {
     return;
   }
   if (token !== slideRenderToken || !slideViewer?.open) return;
+  resetSlideZoom();
   slideImg.src = url;
   slideImg.hidden = false;
   slideImg.alt = `${currentSlideMeta.title}，第 ${idx} 页`;
   currentSlidePage = idx;
   if (slidePageNum) slidePageNum.textContent = String(idx);
   if (slidePrevBtn) slidePrevBtn.disabled = idx <= 1;
-  if (slideNextBtn) slideNextBtn.disabled = idx >= totalSlidePages;
+  if (slideNextBtn) slideNextBtn.disabled = false;
   if (slideLoading) slideLoading.hidden = true;
-  if (idx === totalSlidePages) showEndCard(); else hideEndCard();
+  hideEndCard();
+  updateSlideProgress(idx, totalSlidePages);
   preloadSlideImg(idx + 1).catch(() => {});
   preloadSlideImg(idx + 2).catch(() => {});
+  preloadSlideImg(idx - 1).catch(() => {});
 }
 
 function prevSlide() {
-  if (currentSlidePage > 1) {
+  if (slideEndCard && !slideEndCard.hidden) {
     hideEndCard();
+    if (isImmersiveSlide()) scheduleHudHide();
+    return;
+  }
+  if (currentSlidePage > 1) {
     renderSlidePage(currentSlidePage - 1);
   }
 }
@@ -629,88 +814,141 @@ function nextSlide() {
   }
 }
 
-function isSlideFs() {
-  return Boolean(
-    document.fullscreenElement ||
-    document.webkitFullscreenElement ||
-    slideViewer?.classList.contains('is-fullscreen')
-  );
+async function enterSlideFullscreen(preferLandscape = false) {
+  if (!slideViewer) return;
+  const mobile = isMobileViewport();
+  const wantLandscape = preferLandscape || mobile;
+  const req = slideViewer.requestFullscreen ||
+              slideViewer.webkitRequestFullscreen ||
+              slideViewer.mozRequestFullScreen ||
+              slideViewer.msRequestFullscreen;
+  if (req && !isNativeSlideFs()) {
+    try { await req.call(slideViewer); } catch {}
+  }
+  if (wantLandscape && mobile) {
+    try {
+      if (screen.orientation?.lock) {
+        await screen.orientation.lock('landscape');
+      }
+    } catch {}
+    if (!isNativeSlideFs()) slideViewer.classList.add('is-fullscreen');
+    if (isPortraitViewport()) {
+      slideViewer.classList.add('is-landscape-rotated');
+    } else {
+      slideViewer.classList.remove('is-landscape-rotated');
+    }
+  } else {
+    if (!isNativeSlideFs()) slideViewer.classList.add('is-fullscreen');
+    slideViewer.classList.remove('is-landscape-rotated');
+  }
+  resetSlideZoom();
+  syncSlideMode();
+  revealHud(true);
 }
 
-function updateFsButton(fs) {
-  if (slideFsBtn) {
-    slideFsBtn.textContent = fs ? '🗗 退出' : '⛶ 全屏';
-    slideFsBtn.setAttribute('aria-label', fs ? '退出全屏' : '全屏模式');
+function exitSlideFullscreen() {
+  if (!slideViewer) return;
+  try { screen.orientation?.unlock?.(); } catch {}
+  const exit = document.exitFullscreen ||
+               document.webkitExitFullscreen ||
+               document.mozCancelFullScreen ||
+               document.msExitFullscreen;
+  if (isNativeSlideFs()) {
+    try { exit?.call(document)?.catch?.(() => {}); } catch {}
   }
+  slideViewer.classList.remove('is-fullscreen', 'is-landscape-rotated');
+  resetSlideZoom();
+  syncSlideMode();
 }
 
 function toggleSlideFullscreen() {
-  if (!slideViewer) return;
-  const inFs = isSlideFs();
-  if (!inFs) {
-    const req = slideViewer.requestFullscreen ||
-                slideViewer.webkitRequestFullscreen ||
-                slideViewer.mozRequestFullScreen ||
-                slideViewer.msRequestFullscreen;
-    if (req) {
-      req.call(slideViewer).then(() => {
-        updateFsButton(true);
-        setTimeout(() => renderSlidePage(currentSlidePage), 100);
-      }).catch(() => {
-        slideViewer.classList.add('is-fullscreen');
-        updateFsButton(true);
-        renderSlidePage(currentSlidePage);
-      });
-    } else {
-      slideViewer.classList.add('is-fullscreen');
-      updateFsButton(true);
-      renderSlidePage(currentSlidePage);
-    }
-  } else {
-    const exit = document.exitFullscreen ||
-                 document.webkitExitFullscreen ||
-                 document.mozCancelFullScreen ||
-                 document.msExitFullscreen;
-    if (document.fullscreenElement || document.webkitFullscreenElement) {
-      exit?.call(document).catch(() => {});
-    }
-    slideViewer.classList.remove('is-fullscreen');
-    updateFsButton(false);
-    setTimeout(() => renderSlidePage(currentSlidePage), 100);
-  }
+  if (isSlideFs()) exitSlideFullscreen();
+  else enterSlideFullscreen(isMobileViewport());
 }
 
 document.addEventListener('fullscreenchange', () => {
-  const inFs = Boolean(document.fullscreenElement);
-  updateFsButton(inFs);
-  if (slideViewer?.open) renderSlidePage(currentSlidePage);
+  if (!isNativeSlideFs() && !isLandscapeRotated()) {
+    slideViewer?.classList.remove('is-fullscreen');
+  }
+  syncSlideMode();
 });
 document.addEventListener('webkitfullscreenchange', () => {
-  const inFs = Boolean(document.webkitFullscreenElement);
-  updateFsButton(inFs);
-  if (slideViewer?.open) renderSlidePage(currentSlidePage);
+  if (!isNativeSlideFs() && !isLandscapeRotated()) {
+    slideViewer?.classList.remove('is-fullscreen');
+  }
+  syncSlideMode();
 });
 
-slideFsBtn?.addEventListener('click', toggleSlideFullscreen);
+slideFsBtn?.addEventListener('click', () => {
+  toggleSlideFullscreen();
+});
+slideLandscapeBtn?.addEventListener('click', () => {
+  enterSlideFullscreen(true);
+});
+slideHintDismiss?.addEventListener('click', () => {
+  slideHintDismissed = true;
+  if (slideRotateHint) slideRotateHint.hidden = true;
+});
+slideZoomReset?.addEventListener('click', () => {
+  resetSlideZoom();
+  if (isImmersiveSlide()) scheduleHudHide();
+});
 
 function closeSlideViewer() {
-  if (isSlideFs()) {
-    toggleSlideFullscreen();
-  }
+  clearHudTimer();
+  if (isSlideFs()) exitSlideFullscreen();
+  slideViewer?.classList.remove('is-immersive', 'is-hud-hidden', 'is-fullscreen', 'is-landscape-rotated');
   slideRenderToken++;
   currentSlidePages = null;
+  resetSlideZoom();
   hideEndCard();
   if (slideViewer?.open) slideViewer.close();
 }
 
-slidePrevBtn?.addEventListener('click', prevSlide);
-slideNextBtn?.addEventListener('click', nextSlide);
+slideEndCard?.addEventListener('click', event => {
+  if (event.target === slideEndCard) {
+    hideEndCard();
+    if (isImmersiveSlide()) scheduleHudHide();
+  }
+});
+
+slideViewer?.addEventListener('close', () => {
+  clearHudTimer();
+  try { screen.orientation?.unlock?.(); } catch {}
+  slideViewer.classList.remove('is-immersive', 'is-hud-hidden', 'is-fullscreen', 'is-landscape-rotated');
+  resetSlideZoom();
+});
+
+slidePrevBtn?.addEventListener('click', () => {
+  prevSlide();
+  if (isImmersiveSlide()) scheduleHudHide();
+});
+slideNextBtn?.addEventListener('click', () => {
+  nextSlide();
+  if (isImmersiveSlide()) scheduleHudHide();
+});
 slideCloseBtn?.addEventListener('click', closeSlideViewer);
+
+slideTopBar?.addEventListener('pointerdown', () => {
+  if (isImmersiveSlide()) revealHud(true);
+});
+slideBottomBar?.addEventListener('pointerdown', () => {
+  if (isImmersiveSlide()) revealHud(true);
+});
+slideViewer?.addEventListener('pointermove', event => {
+  if (event.pointerType === 'mouse' && isImmersiveSlide() && (!slideEndCard || slideEndCard.hidden)) {
+    revealHud(true);
+  }
+});
 
 slideViewer?.addEventListener('keydown', event => {
   if (event.key === 'Escape') {
     event.preventDefault();
-    closeSlideViewer();
+    if (isSlideFs()) exitSlideFullscreen();
+    else closeSlideViewer();
+  } else if (event.key === 'f' || event.key === 'F') {
+    event.preventDefault();
+    toggleSlideFullscreen();
   } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp' || event.key === 'PageUp') {
     event.preventDefault();
     prevSlide();
@@ -726,41 +964,162 @@ slideViewer?.addEventListener('keydown', event => {
   }
 });
 
-// Click left / right sides of canvas/image to navigate
+// Tap zones: left/right to turn page, center to toggle immersive HUD
 slideCanvasBox?.addEventListener('click', event => {
+  if (Date.now() - lastTouchGestureAt < 350) return;
   if (slideEndCard && !slideEndCard.hidden && slideEndCard.contains(event.target)) return;
-  if (event.target === slideImg) {
-    const rect = event.target.getBoundingClientRect();
-    const x = event.clientX - rect.left;
-    if (x < rect.width * 0.4) prevSlide();
-    else if (x > rect.width * 0.6) nextSlide();
+  if (event.target.closest('button, a, .slide-rotate-hint')) return;
+  const rect = slideCanvasBox.getBoundingClientRect();
+  const ratio = getLocalAxisRatio(event.clientX, event.clientY, rect, isLandscapeRotated());
+  if (slideZoom > 1) {
+    if (isImmersiveSlide()) toggleHud();
+    return;
+  }
+  if (isImmersiveSlide()) {
+    if (ratio < 0.25) prevSlide();
+    else if (ratio > 0.75) nextSlide();
+    else toggleHud();
+  } else {
+    if (ratio < 0.35) prevSlide();
+    else if (ratio > 0.65) nextSlide();
   }
 });
 
-// Mobile touch swipe gesture
+// Touch swipe + pinch zoom + pan (supports CSS 90deg landscape rotation)
 let touchStartX = 0;
 let touchStartY = 0;
+let lastTouchX = 0;
+let lastTouchY = 0;
+let pinchStartDist = 0;
+let pinchStartZoom = 1;
+let isPinching = false;
+let isPanning = false;
+
+function touchDistance(t1, t2) {
+  return Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+}
+
 slideCanvasBox?.addEventListener('touchstart', event => {
-  touchStartX = event.changedTouches[0].clientX;
-  touchStartY = event.changedTouches[0].clientY;
+  if (slideEndCard && !slideEndCard.hidden) return;
+  if (event.touches.length === 2) {
+    isPinching = true;
+    isPanning = false;
+    pinchStartDist = touchDistance(event.touches[0], event.touches[1]);
+    pinchStartZoom = slideZoom;
+    lastTouchGestureAt = Date.now();
+  } else if (event.touches.length === 1) {
+    isPinching = false;
+    touchStartX = lastTouchX = event.touches[0].clientX;
+    touchStartY = lastTouchY = event.touches[0].clientY;
+    isPanning = slideZoom > 1;
+  }
 }, {passive: true});
+
+slideCanvasBox?.addEventListener('touchmove', event => {
+  if (slideEndCard && !slideEndCard.hidden) return;
+  if (isPinching && event.touches.length === 2 && pinchStartDist > 0) {
+    event.preventDefault();
+    const dist = touchDistance(event.touches[0], event.touches[1]);
+    slideZoom = pinchStartZoom * (dist / pinchStartDist);
+    applySlideTransform();
+    lastTouchGestureAt = Date.now();
+  } else if (isPanning && event.touches.length === 1 && slideZoom > 1) {
+    event.preventDefault();
+    const cx = event.touches[0].clientX;
+    const cy = event.touches[0].clientY;
+    const dx = cx - lastTouchX;
+    const dy = cy - lastTouchY;
+    lastTouchX = cx;
+    lastTouchY = cy;
+    const rotated = isLandscapeRotated();
+    slidePanX += rotated ? dy : dx;
+    slidePanY += rotated ? -dx : dy;
+    applySlideTransform();
+    lastTouchGestureAt = Date.now();
+  }
+}, {passive: false});
+
 slideCanvasBox?.addEventListener('touchend', event => {
-  const diffX = event.changedTouches[0].clientX - touchStartX;
-  const diffY = event.changedTouches[0].clientY - touchStartY;
-  if (Math.abs(diffX) > 40 && Math.abs(diffX) > Math.abs(diffY)) {
-    if (diffX > 0) prevSlide();
+  if (slideEndCard && !slideEndCard.hidden) return;
+  if (isPinching) {
+    if (event.touches.length < 2) {
+      isPinching = false;
+      lastTouchGestureAt = Date.now();
+    }
+    return;
+  }
+  if (isPanning) {
+    isPanning = false;
+    if (Math.hypot(event.changedTouches[0].clientX - touchStartX, event.changedTouches[0].clientY - touchStartY) > 10) {
+      lastTouchGestureAt = Date.now();
+    }
+    return;
+  }
+  const dx = event.changedTouches[0].clientX - touchStartX;
+  const dy = event.changedTouches[0].clientY - touchStartY;
+  const rotated = isLandscapeRotated();
+  const along = rotated ? dy : dx;
+  const cross = rotated ? -dx : dy;
+  if (Math.abs(along) > 40 && Math.abs(along) > Math.abs(cross)) {
+    lastTouchGestureAt = Date.now();
+    if (along > 0) prevSlide();
     else nextSlide();
   }
 }, {passive: true});
 
-// Resize re-render
-let resizeTimer;
-window.addEventListener('resize', () => {
-  if (slideViewer?.open && currentSlidePages) {
-    clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => renderSlidePage(currentSlidePage), 150);
+// Rotation-aware progress scrubber
+function scrubToPointer(event) {
+  if (!slideProgress || totalSlidePages <= 1) return;
+  const rect = slideProgress.getBoundingClientRect();
+  const ratio = getLocalAxisRatio(event.clientX, event.clientY, rect, isLandscapeRotated());
+  const targetPage = Math.max(1, Math.min(totalSlidePages, Math.round(ratio * (totalSlidePages - 1)) + 1));
+  updateSlideProgress(targetPage, totalSlidePages);
+  if (targetPage !== currentSlidePage) renderSlidePage(targetPage);
+}
+
+slideProgress?.addEventListener('pointerdown', event => {
+  if (!totalSlidePages) return;
+  isScrubbingProgress = true;
+  clearHudTimer();
+  slideProgress.setPointerCapture?.(event.pointerId);
+  scrubToPointer(event);
+});
+slideProgress?.addEventListener('pointermove', event => {
+  if (!isScrubbingProgress) return;
+  scrubToPointer(event);
+});
+const endScrub = () => {
+  if (!isScrubbingProgress) return;
+  isScrubbingProgress = false;
+  if (isImmersiveSlide()) scheduleHudHide();
+};
+slideProgress?.addEventListener('pointerup', endScrub);
+slideProgress?.addEventListener('pointercancel', endScrub);
+slideProgress?.addEventListener('keydown', event => {
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') {
+    event.preventDefault();
+    event.stopPropagation();
+    prevSlide();
+  } else if (event.key === 'ArrowRight' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    event.stopPropagation();
+    nextSlide();
   }
 });
+
+// Resize & orientation sync
+let resizeTimer;
+function handleSlideViewportChange() {
+  if (!slideViewer?.open) return;
+  syncSlideMode();
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    syncSlideMode();
+    if (slideZoom > 1) applySlideTransform();
+  }, 120);
+}
+window.addEventListener('resize', handleSlideViewportChange);
+window.addEventListener('orientationchange', handleSlideViewportChange);
 
 // -------------------------------------------------------------
 // 3. Global Catalog Drawer (全站故事目录 - Lazy DOM + Cached JSON)
